@@ -1417,7 +1417,7 @@ impl AppCoordinator {
                 };
                 let url = ardia_state::omnibox::url::resolve_input(
                     &input,
-                    &state.default_search_engine().url,
+                    &state.default_search_engine_for(listed.is_incognito()).url,
                 );
                 let ask = OpeningAsk {
                     url,

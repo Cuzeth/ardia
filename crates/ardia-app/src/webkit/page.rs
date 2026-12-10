@@ -652,15 +652,15 @@ mod mac {
                         }
                     });
                 let tab = self.ivars().tab.borrow().clone();
-                let tab_can_go_back = tab
+                let (tab_can_go_back, private) = tab
                     .zip(crate::webkit::notifications::coordinator())
                     .and_then(|(tab, c)| {
                         c.store()
                             .snapshot()
                             .tab(tab.as_str())
-                            .map(|t| t.live.can_go_back)
+                            .map(|t| (t.live.can_go_back, t.is_incognito()))
                     })
-                    .unwrap_or(false);
+                    .unwrap_or((false, false));
                 crate::webkit::context_menu::mac::present(
                     web,
                     menu,
@@ -668,6 +668,7 @@ mod mac {
                     handler,
                     emit,
                     tab_can_go_back,
+                    private,
                 );
             }
 

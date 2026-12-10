@@ -58,7 +58,7 @@ impl Tx<'_> {
                 tab.url = spec
                     .url
                     .as_deref()
-                    .map(|u| self.resolve_url(u))
+                    .map(|u| self.resolve_url(u, profile.is_incognito()))
                     .unwrap_or_default();
                 if !tab.url.is_empty() {
                     tab.page = TabPage::loaded_at(&tab.url);
@@ -77,7 +77,7 @@ impl Tx<'_> {
             if let Some(home) = spec
                 .pinned_url
                 .as_deref()
-                .map(|u| self.resolve_url(u))
+                .map(|u| self.resolve_url(u, false))
                 .filter(|u| !u.is_empty())
             {
                 tab.pinned_url = Some(home);
@@ -653,7 +653,7 @@ impl Tx<'_> {
                 Ok(())
             };
         }
-        let url = self.resolve_url(input);
+        let url = self.resolve_url(input, tab.is_incognito());
         if url.is_empty() {
             return Err(ActionError::Invalid("there is nothing to open"));
         }

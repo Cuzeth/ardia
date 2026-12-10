@@ -358,6 +358,7 @@ settings! {
     restore_session: "restoreSession" => bool = true, any, false;
     separate_download_folders: "separateDownloadFolders" => bool = false, any, false;
     search_engine: "searchEngine" => String = "google".to_owned(), any, true;
+    private_search_engine: "privateSearchEngine" => Option<String> = None, any, true;
     custom_search_url: "customSearchUrl" => String = String::new(), any, true;
     custom_search_engines: "customSearchEngines" => Vec<CustomSearchEngine> = Vec::new(), any, true;
     custom_site_searches: "customSiteSearches" => Vec<CustomSiteSearch> = Vec::new(), any, true;
@@ -904,7 +905,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 144);
+        assert_eq!(SETTINGS.len(), 145);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 18);
     }
 

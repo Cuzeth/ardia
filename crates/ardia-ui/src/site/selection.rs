@@ -93,7 +93,10 @@ pub fn selection_popover(
     if owner != tab || !c.state.settings.show_selection_search {
         return None;
     }
-    let engine = c.state.default_search_engine().name;
+    let engine = c
+        .state
+        .default_search_engine_for(c.window.kind == ardia_state::windows::WindowKind::Incognito)
+        .name;
     let quoted = model::quoted_selection(&selection.text);
     let text = selection.text.clone();
     let emit = c.emit.clone();

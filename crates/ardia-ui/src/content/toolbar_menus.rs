@@ -58,9 +58,13 @@ pub fn reload_menu(
 }
 
 pub fn paste_target(state: &BrowserState, paste: &PasteAction) -> String {
+    paste_target_for(state, paste, false)
+}
+
+pub fn paste_target_for(state: &BrowserState, paste: &PasteAction, private: bool) -> String {
     match paste {
         PasteAction::Go(url) => url.clone(),
-        PasteAction::Search(query) => state.default_search_engine().search_url(query),
+        PasteAction::Search(query) => state.default_search_engine_for(private).search_url(query),
     }
 }
 
@@ -144,7 +148,7 @@ pub fn url_bar_menu(
                 .icon(glyph)
                 .msg(Msg::Navigate {
                     tab: tab.clone(),
-                    input: paste_target(state, paste),
+                    input: paste_target_for(state, paste, shown.is_incognito()),
                 })
                 .entry(),
         );
@@ -486,5 +490,16 @@ mod tests {
                 "Clear Cookies and Site Data…"
             ]
         );
+    }
+
+    #[test]
+    fn paste_and_search_uses_private_search_engine_in_incognito_tabs() {
+        let mut state = BrowserState::default();
+        let settings = std::sync::Arc::make_mut(&mut state.settings);
+        settings.search_engine = "google".into();
+        settings.private_search_engine = Some("duckduckgo".into());
+        let paste = PasteAction::Search("rust".into());
+        assert!(paste_target_for(&state, &paste, false).contains("google.com"));
+        assert!(paste_target_for(&state, &paste, true).contains("duckduckgo.com"));
     }
 }

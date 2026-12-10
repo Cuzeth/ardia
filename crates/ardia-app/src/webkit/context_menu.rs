@@ -757,7 +757,7 @@ impl crate::coordinator::AppCoordinator {
             MenuCommand::Search { text, engine, mode } => {
                 let state = self.store().snapshot();
                 let named = if engine.is_empty() {
-                    Some(state.default_search_engine())
+                    Some(state.default_search_engine_for(listed.is_incognito()))
                 } else {
                     state.search_engines().into_iter().find(|e| e.id == engine)
                 };
@@ -1451,9 +1451,14 @@ pub(crate) mod mac {
         }
     }
 
-    fn target_of(web: &WKWebView, proposed: &NSMenu, element: &AnyObject) -> (Target, (f64, f64)) {
+    fn target_of(
+        web: &WKWebView,
+        proposed: &NSMenu,
+        element: &AnyObject,
+        private: bool,
+    ) -> (Target, (f64, f64)) {
         let engine = crate::webkit::notifications::coordinator()
-            .map(|c| c.store().snapshot().default_search_engine());
+            .map(|c| c.store().snapshot().default_search_engine_for(private));
         let hit = value(element, c"hitTestResult");
         let hit = hit.as_deref();
         let mut target = Target {
@@ -1541,6 +1546,7 @@ pub(crate) mod mac {
         handler: &block2::DynBlock<dyn Fn(*mut AnyObject)>,
         emit: Emit,
         tab_can_go_back: bool,
+        private: bool,
     ) {
         let handler = handler.copy();
         let reply: Reply = Answer::new(
@@ -1555,7 +1561,7 @@ pub(crate) mod mac {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
-        let (mut target, media_point) = target_of(web, proposed, element);
+        let (mut target, media_point) = target_of(web, proposed, element, private);
         target.can_go_back |= tab_can_go_back;
         let frame = value(element, c"hitTestResult")
             .and_then(|hit| value(&hit, c"frameInfo"))

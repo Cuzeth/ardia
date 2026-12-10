@@ -20,6 +20,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("restoreSession", "must be true or false"),
     ("separateDownloadFolders", "must be true or false"),
     ("searchEngine", "must be a string"),
+    ("privateSearchEngine", "must be a string or null"),
     ("searchSuggestions", "must be true or false"),
     ("commandBarHistory", "must be true or false"),
     ("showSelectionSearch", "must be true or false"),
@@ -278,7 +279,11 @@ pub fn checked(
                 continue;
             }
         }
-        if key == "searchEngine" {
+        if key == "searchEngine" || key == "privateSearchEngine" {
+            if key == "privateSearchEngine" && value.is_null() {
+                out.values.push((key.clone(), value.clone()));
+                continue;
+            }
             let engines: Vec<String> = ardia_state::omnibox::engines::all_engines(
                 &settings.custom_search_engines,
                 &settings.extension_search_engines,
@@ -291,8 +296,13 @@ pub fn checked(
                 .as_str()
                 .is_some_and(|v| engines.iter().any(|e| e == v))
             {
+                let suffix = if key == "privateSearchEngine" {
+                    " or null"
+                } else {
+                    ""
+                };
                 out.problems.push(format!(
-                    "{label}: searchEngine must name an existing engine ({})",
+                    "{label}: {key} must name an existing engine ({}){suffix}",
                     listed(&engines)
                 ));
                 continue;

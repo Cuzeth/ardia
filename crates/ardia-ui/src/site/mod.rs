@@ -296,7 +296,10 @@ impl BrowserWindowView {
                 if query.is_empty() {
                     return;
                 }
-                let url = self.state.default_search_engine().search_url(&query);
+                let url = self
+                    .state
+                    .search_engine_for_window(&self.window_id)
+                    .search_url(&query);
                 let mode = selection_open_mode(*platform, *shift, *alt);
                 crate::pages::bookmarks::open::open_url(&self.host, &self.window_id, &url, mode);
                 return;

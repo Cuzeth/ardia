@@ -94,7 +94,7 @@ impl Tx<'_> {
             Arc::make_mut(&mut self.s.tabs).shift_remove(&old);
             self.note_tab(&old, Topics::LIVE, true);
         }
-        let url = self.resolve_url(url);
+        let url = self.resolve_url(url, w.kind == WindowKind::Incognito);
         let opener = source.as_ref().and_then(|s| self.s.tabs.get(s));
         let profile = opener.map_or_else(|| w.profile_id.clone(), |t| t.profile_id.clone());
         let container = self.owned_container(&profile, opener.and_then(|t| t.container_id.clone()));

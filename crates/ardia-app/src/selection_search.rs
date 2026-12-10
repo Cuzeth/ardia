@@ -29,12 +29,20 @@ pub fn selection_label(text: &str) -> String {
 }
 
 pub fn selection_items(state: &BrowserState, target: &ContextMenuTarget) -> Vec<ContextMenuItem> {
+    selection_items_for(state, target, false)
+}
+
+pub fn selection_items_for(
+    state: &BrowserState,
+    target: &ContextMenuTarget,
+    private: bool,
+) -> Vec<ContextMenuItem> {
     match target {
         ContextMenuTarget::Selection(text) if !text.trim().is_empty() => vec![ContextMenuItem {
             id: SEARCH_ITEM.to_owned(),
             title: format!(
                 "Search {} for “{}”",
-                state.default_search_engine().name,
+                state.default_search_engine_for(private).name,
                 selection_label(text)
             ),
             replaces: Some(CHROME_SEARCH.to_owned()),
@@ -55,7 +63,13 @@ impl AppCoordinator {
     ) -> Vec<ContextMenuItem> {
         match target {
             ContextMenuTarget::Page(_) => self.page_menu_items(tab),
-            ContextMenuTarget::Selection(_) => selection_items(&self.store().snapshot(), target),
+            ContextMenuTarget::Selection(_) => {
+                let state = self.store().snapshot();
+                let private = self
+                    .state_tab(tab)
+                    .is_some_and(|id| state.tab(id.as_str()).is_some_and(|t| t.is_incognito()));
+                selection_items_for(&state, target, private)
+            }
         }
     }
 
@@ -100,7 +114,7 @@ impl AppCoordinator {
         let url = self
             .store()
             .snapshot()
-            .default_search_engine()
+            .search_engine_for_tab(&tab)
             .search_url(&query);
         let mode = ardia_ui::site::selection_open_mode(
             flag(modifiers, "metaKey"),
@@ -130,5 +144,18 @@ mod tests {
         assert!(!label.trim_end_matches('…').ends_with(' '));
         let unbroken = "a".repeat(80);
         assert_eq!(selection_label(&unbroken).chars().count(), LABEL_LIMIT + 1);
+    }
+
+    #[test]
+    fn selection_items_uses_private_search_engine_for_incognito() {
+        let mut state = BrowserState::default();
+        let settings = Arc::make_mut(&mut state.settings);
+        settings.search_engine = "google".into();
+        settings.private_search_engine = Some("duckduckgo".into());
+        let target = ContextMenuTarget::Selection("rust".into());
+        let regular = selection_items_for(&state, &target, false);
+        let private = selection_items_for(&state, &target, true);
+        assert_eq!(regular[0].title, "Search Google for “rust”");
+        assert_eq!(private[0].title, "Search DuckDuckGo for “rust”");
     }
 }

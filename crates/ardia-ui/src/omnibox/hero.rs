@@ -134,7 +134,7 @@ impl BrowserWindowView {
         cx: &mut Context<Self>,
     ) {
         let state = std::sync::Arc::clone(&self.state);
-        let engine = state.default_search_engine();
+        let engine = state.search_engine_for_window(&self.window_id);
         if matches!(event, InputEvent::Changed { .. } | InputEvent::Tab)
             && self.panel.is_hero()
             && let Some(tab) = self.panel.hero_tab.clone()
@@ -217,7 +217,7 @@ impl BrowserWindowView {
             return;
         }
         let state = std::sync::Arc::clone(&self.state);
-        let engine = state.default_search_engine();
+        let engine = state.search_engine_for_window(&self.window_id);
         let last = self.panel.result.items.len().saturating_sub(1);
         let outcome = match msg {
             PanelMsg::Key(PanelKey::PageUp) => {
@@ -459,7 +459,7 @@ impl BrowserWindowView {
             }
             Disposition::NewWindow => {
                 self.dismiss_bar(window, cx);
-                let engine = self.state.default_search_engine();
+                let engine = self.state.search_engine_for_window(&self.window_id);
                 let resolved = resolve_input(&url, &engine.url);
                 if self.open_native_app_url(&url, &resolved, window, cx) {
                     return;
@@ -492,7 +492,7 @@ impl BrowserWindowView {
             }
             Disposition::Split => {
                 self.dismiss_bar(window, cx);
-                let engine = self.state.default_search_engine();
+                let engine = self.state.search_engine_for_window(&self.window_id);
                 let resolved = resolve_input(&url, &engine.url);
                 if self.open_native_app_url(&url, &resolved, window, cx) {
                     return;
@@ -569,7 +569,7 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<TabId> {
-        let engine = self.state.default_search_engine();
+        let engine = self.state.search_engine_for_window(&self.window_id);
         let url = resolve_input(&input, &engine.url);
         let target = match &destination {
             Destination::Active => self.active_tab().map(|t| t.id.clone()),

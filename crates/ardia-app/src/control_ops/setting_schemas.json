@@ -45,6 +45,18 @@
   "synced": true
  },
  {
+  "key": "privateSearchEngine",
+  "schema": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "default": null,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "customSearchUrl",
   "schema": {
    "type": "string"

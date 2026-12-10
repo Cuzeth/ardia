@@ -1112,6 +1112,32 @@ impl BrowserState {
         )
     }
 
+    pub fn default_search_engine_for(&self, private: bool) -> SearchEngine {
+        if private
+            && let Some(id) = self
+                .settings
+                .private_search_engine
+                .as_deref()
+                .filter(|id| !id.is_empty())
+            && let Some(engine) = self.search_engines().into_iter().find(|e| e.id == id)
+        {
+            return engine;
+        }
+        self.default_search_engine()
+    }
+
+    pub fn search_engine_for_window(&self, window: &WindowId) -> SearchEngine {
+        let private = self
+            .window(window.as_str())
+            .is_some_and(|w| w.kind == WindowKind::Incognito);
+        self.default_search_engine_for(private)
+    }
+
+    pub fn search_engine_for_tab(&self, tab: &TabId) -> SearchEngine {
+        let private = self.tab(tab.as_str()).is_some_and(|t| t.is_incognito());
+        self.default_search_engine_for(private)
+    }
+
     pub fn shortcut_map(&self, platform: Platform) -> ShortcutMap {
         ShortcutMap::resolve(
             &default_sources(platform, &self.profile_order),
@@ -1486,5 +1512,145 @@ mod changed_tab_ids_tests {
         assert_eq!(ids(&map(&[&edited, &c, &b]), &was), ["a"]);
         let gone = map(&[&edited, &b, &tab("d", "https://d.test/")]);
         assert_eq!(ids(&gone, &was), ["a", "d", "c"]);
+    }
+
+    #[test]
+    fn private_search_engine_applies_to_incognito_windows_tabs_and_actions() {
+        let mut state = BrowserState::default();
+        let ids = crate::ids::IdGen::new(1);
+        let regular_win = state
+            .apply(
+                crate::actions::Action::OpenWindow {
+                    kind: WindowKind::Main,
+                    profile: None,
+                    url: None,
+                    frame: None,
+                },
+                1,
+                &ids,
+            )
+            .unwrap()
+            .window
+            .unwrap();
+        let private_win = state
+            .apply(
+                crate::actions::Action::OpenWindow {
+                    kind: WindowKind::Incognito,
+                    profile: None,
+                    url: None,
+                    frame: None,
+                },
+                2,
+                &ids,
+            )
+            .unwrap()
+            .window
+            .unwrap();
+
+        assert_eq!(state.search_engine_for_window(&regular_win).id, "google");
+        assert_eq!(state.search_engine_for_window(&private_win).id, "google");
+
+        state
+            .apply(
+                crate::actions::Action::UpdateSettings {
+                    patch: crate::settings::SettingsPatch::new()
+                        .set("searchEngine", "kagi")
+                        .set("privateSearchEngine", "duckduckgo"),
+                    from_sync: false,
+                },
+                3,
+                &ids,
+            )
+            .unwrap();
+
+        assert_eq!(state.default_search_engine_for(false).id, "kagi");
+        assert_eq!(state.default_search_engine_for(true).id, "duckduckgo");
+        assert_eq!(state.search_engine_for_window(&regular_win).id, "kagi");
+        assert_eq!(
+            state.search_engine_for_window(&private_win).id,
+            "duckduckgo"
+        );
+
+        let reg_tab_id = state
+            .apply(
+                crate::actions::Action::NewTab {
+                    window: regular_win,
+                    tab: crate::actions::NewTab {
+                        url: Some("rust lang".into()),
+                        ..Default::default()
+                    },
+                },
+                4,
+                &ids,
+            )
+            .unwrap()
+            .tab
+            .unwrap();
+        assert!(state.tabs[&reg_tab_id].url.contains("kagi.com"));
+        assert_eq!(state.search_engine_for_tab(&reg_tab_id).id, "kagi");
+
+        let priv_tab_id = state
+            .apply(
+                crate::actions::Action::NewTab {
+                    window: private_win.clone(),
+                    tab: crate::actions::NewTab {
+                        url: Some("rust lang".into()),
+                        ..Default::default()
+                    },
+                },
+                5,
+                &ids,
+            )
+            .unwrap()
+            .tab
+            .unwrap();
+        assert!(state.tabs[&priv_tab_id].url.contains("duckduckgo.com"));
+        assert_eq!(state.search_engine_for_tab(&priv_tab_id).id, "duckduckgo");
+
+        state
+            .apply(
+                crate::actions::Action::Navigate {
+                    tab: priv_tab_id.clone(),
+                    input: "privacy browser".into(),
+                },
+                6,
+                &ids,
+            )
+            .unwrap();
+        assert!(
+            state.tabs[&priv_tab_id]
+                .live
+                .navigation
+                .as_deref()
+                .is_some_and(|u| u.contains("duckduckgo.com"))
+        );
+
+        let peek_id = state
+            .apply(
+                crate::actions::Action::OpenPeek {
+                    window: private_win.clone(),
+                    url: "peek query".into(),
+                    source: Some(priv_tab_id),
+                },
+                7,
+                &ids,
+            )
+            .unwrap()
+            .tab
+            .unwrap();
+        assert!(state.tabs[&peek_id].url.contains("duckduckgo.com"));
+
+        state
+            .apply(
+                crate::actions::Action::UpdateSettings {
+                    patch: crate::settings::SettingsPatch::new()
+                        .set("privateSearchEngine", "nonexistent"),
+                    from_sync: false,
+                },
+                8,
+                &ids,
+            )
+            .unwrap();
+        assert_eq!(state.search_engine_for_window(&private_win).id, "kagi");
     }
 }

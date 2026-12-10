@@ -2485,6 +2485,9 @@ pub fn remove_engine_patch(
             ardia_state::settings::Settings::default().search_engine,
         );
     }
+    if settings.private_search_engine.as_deref() == Some(id) {
+        patch = patch.set("privateSearchEngine", Value::Null);
+    }
     patch
 }
 
@@ -4216,4 +4219,32 @@ fn install_dialog(
         )
         .child(dialog_actions(None, None, [cancel, add], &p))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod private_search_tests {
+    use super::*;
+
+    #[test]
+    fn removing_custom_engine_clears_matching_private_search_engine() {
+        let mut settings = ardia_state::settings::Settings::default();
+        settings
+            .custom_search_engines
+            .push(ardia_state::omnibox::engines::CustomSearchEngine {
+                id: "my-engine".into(),
+                name: "My Engine".into(),
+                keyword: "me".into(),
+                url: "https://example.com/?q=%s".into(),
+                brand_color: None,
+            });
+        settings.private_search_engine = Some("my-engine".into());
+        let patch = remove_engine_patch(&settings, "my-engine");
+        assert!(
+            patch
+                .0
+                .iter()
+                .any(|(k, v)| k == "privateSearchEngine" && *v == Value::Null)
+        );
+        assert!(!patch.0.iter().any(|(k, _)| k == "searchEngine"));
+    }
 }

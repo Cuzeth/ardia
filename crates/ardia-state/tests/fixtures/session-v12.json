@@ -900,6 +900,7 @@
   "playingNowAcrossProfiles": false,
   "popupsOpenAsTabs": false,
   "pressMotion": "still",
+  "privateSearchEngine": null,
   "protectedVideoInWebKit": true,
   "readerFont": "serif",
   "readerTextSize": "medium",

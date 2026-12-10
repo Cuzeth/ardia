@@ -14,8 +14,9 @@ use serde_json::{Map, Value, json};
 pub const SETTINGS_SNAPSHOT_EVENT: &str = "settings_snapshot";
 pub const FIRST_SETTINGS_SNAPSHOT: Duration = Duration::from_secs(2 * 60);
 const SETTINGS_DAY: &str = "settingsDay";
-const FREE_TEXT_SETTINGS: [&str; 4] = [
+const FREE_TEXT_SETTINGS: [&str; 5] = [
     "searchEngine",
+    "privateSearchEngine",
     "customSearchUrl",
     "newTabUrl",
     "defaultProfileId",
@@ -112,9 +113,11 @@ fn number_text(f: f64) -> String {
 }
 
 fn measured(key: &str, value: &Value) -> Option<String> {
+    if FREE_TEXT_SETTINGS.contains(&key) {
+        return None;
+    }
     match value {
-        Value::String(text) if !FREE_TEXT_SETTINGS.contains(&key) => Some(text.clone()),
-        Value::String(_) => None,
+        Value::String(text) => Some(text.clone()),
         other => encode(other),
     }
 }
@@ -433,6 +436,7 @@ mod tests {
         assert_eq!(props["custom_new_tab_url"], "false");
         for key in [
             "searchEngine",
+            "privateSearchEngine",
             "customSearchUrl",
             "newTabUrl",
             "defaultProfileId",

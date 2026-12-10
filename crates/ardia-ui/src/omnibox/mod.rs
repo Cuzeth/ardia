@@ -976,7 +976,7 @@ impl CommandPanel {
                 favicon: tab.favicon.as_deref(),
             })
             .collect();
-        let default_engine = state.default_search_engine();
+        let default_engine = state.search_engine_for_window(window);
         let scoped_engine = self
             .scope
             .as_ref()
@@ -1509,12 +1509,13 @@ impl CommandPanel {
         let prevent = self.completion.is_empty();
         self.rebuild(state, window, prevent, now, &indexed, cx);
         self.follow_held(held, cx);
-        self.provider_enter_outcome(state, cx)
+        self.provider_enter_outcome(state, window, cx)
     }
 
     fn provider_enter_outcome(
         &mut self,
         state: &BrowserState,
+        window: &WindowId,
         cx: &mut gpui::App,
     ) -> Option<Outcome> {
         let wait = self.provider_enter.take()?;
@@ -1530,7 +1531,7 @@ impl CommandPanel {
             "omnibox_provider_enter_answers",
             1,
         );
-        let engine = state.default_search_engine();
+        let engine = state.search_engine_for_window(window);
         Some(self.choose(Some(0), wait.disposition, &engine, cx))
     }
 
@@ -1593,7 +1594,7 @@ impl CommandPanel {
             .as_ref()
             .and_then(|s| s.engine_id.as_ref())
             .and_then(|id| state.search_engines().into_iter().find(|e| &e.id == id))
-            .unwrap_or_else(|| state.default_search_engine());
+            .unwrap_or_else(|| state.search_engine_for_window(window));
         let url = engine.suggest_request(query)?;
         Some((profile, url, self.remote_key()))
     }

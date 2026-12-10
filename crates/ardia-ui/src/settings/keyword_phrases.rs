@@ -373,6 +373,19 @@ pub const PHRASES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "profiles.privateSearchEngine",
+        &[
+            "private search engine",
+            "incognito search engine",
+            "private window search engine",
+            "duckduckgo",
+            "kagi",
+            "ecosia",
+            "google",
+            "bing",
+        ],
+    ),
+    (
         "profiles.siteSearch",
         &[
             "site search",

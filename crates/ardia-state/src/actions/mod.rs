@@ -301,8 +301,8 @@ impl<'a> Tx<'a> {
         self.s.tabs.get(id).is_some_and(|t| !t.live.peek)
     }
 
-    fn resolve_url(&self, input: &str) -> String {
-        resolve_input(input, &self.s.default_search_engine().url)
+    fn resolve_url(&self, input: &str, private: bool) -> String {
+        resolve_input(input, &self.s.default_search_engine_for(private).url)
     }
 
     fn history_mut(&mut self, profile: &ProfileId) -> &mut History {

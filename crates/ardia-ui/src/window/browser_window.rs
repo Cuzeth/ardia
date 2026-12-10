@@ -2429,7 +2429,7 @@ impl BrowserWindowView {
         if !self.panel.is_open() {
             return;
         }
-        let engine = self.state.default_search_engine();
+        let engine = self.state.search_engine_for_window(&self.window_id);
         let disposition = if alternate {
             crate::omnibox::Disposition::NewTab
         } else {
@@ -2495,7 +2495,7 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let engine = self.state.default_search_engine();
+        let engine = self.state.search_engine_for_window(&self.window_id);
         let url = resolve_input(&input, &engine.url);
         if self.open_native_app_url(&input, &url, window, cx) {
             return;

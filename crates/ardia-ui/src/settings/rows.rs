@@ -166,6 +166,7 @@ pub enum Custom {
     Containers,
     TabIndicator,
     SearchEngine,
+    PrivateSearchEngine,
     DefaultProfile,
     TabLayout,
     Buttons,
@@ -810,6 +811,9 @@ pub const ROWS: &[Row] = &[
     row("profiles.searchEngine", Profiles, "Search", "Search engine", Control::Custom(C::SearchEngine))
         .says("Used by the command bar and the New Tab page.")
         .keys("google duckduckgo bing kagi ecosia default search engine"),
+    row("profiles.privateSearchEngine", Profiles, "Search", "Private window search engine", Control::Custom(C::PrivateSearchEngine))
+        .says("Used in Private windows. Leave on Same as regular windows to follow your default.")
+        .keys("private incognito search engine google duckduckgo bing kagi ecosia startpage"),
     row("profiles.siteSearch", Profiles, "Search", "Site search", Link(Act::Command(crate::settings::subpages::OPEN_SITE_SEARCH)))
         .says("Type a site or shortcut and press Tab to search it directly.")
         .keys("site search tab to search shortcut custom site keyword host brand color"),

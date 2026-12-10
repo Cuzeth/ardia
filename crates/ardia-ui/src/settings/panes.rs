@@ -3181,6 +3181,26 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
                 vec![set("searchEngine", value.to_owned())]
             })
         }
+        Custom::PrivateSearchEngine => {
+            let engines = view.state.search_engines();
+            let current = settings
+                .private_search_engine
+                .as_deref()
+                .filter(|saved| engines.iter().any(|e| e.id == *saved))
+                .unwrap_or("")
+                .to_owned();
+            let mut options = Vec::with_capacity(engines.len() + 1);
+            options.push((String::new(), "Same as regular windows".to_owned()));
+            options.extend(engines.iter().map(|e| (e.id.clone(), e.name.clone())));
+            raw_choice_popup(view, id, &current, options, 190., false, |value| {
+                let next = if value.is_empty() {
+                    serde_json::Value::Null
+                } else {
+                    serde_json::Value::String(value.to_owned())
+                };
+                vec![set("privateSearchEngine", next)]
+            })
+        }
         Custom::DefaultProfile => {
             let current = settings.default_profile_id.clone();
             let options = view

@@ -92,7 +92,11 @@ impl AppCoordinator {
             }
         };
         let urls = launch_urls(OPEN_WINDOW, params, false)?;
-        let search = self.store().snapshot().default_search_engine().url;
+        let search = self
+            .store()
+            .snapshot()
+            .default_search_engine_for(private)
+            .url;
         let targets: Vec<String> = urls
             .iter()
             .filter_map(|input| launch_window_target(input, &search))

@@ -253,3 +253,35 @@ fn restore_session_is_read_from_the_file_at_launch() {
     .unwrap();
     assert_eq!(launch_restore_session(dir.path()), None);
 }
+
+#[test]
+fn private_search_engine_accepts_null_and_existing_engines_only() {
+    let valid_set = read_doc(json!({ "settings": { "privateSearchEngine": "duckduckgo" } }));
+    assert!(valid_set.problems.is_empty(), "{:?}", valid_set.problems);
+    assert_eq!(
+        valid_set.values,
+        vec![("privateSearchEngine".into(), json!("duckduckgo"))]
+    );
+
+    let valid_null = read_doc(json!({ "settings": { "privateSearchEngine": null } }));
+    assert!(valid_null.problems.is_empty(), "{:?}", valid_null.problems);
+    assert_eq!(
+        valid_null.values,
+        vec![("privateSearchEngine".into(), Value::Null)]
+    );
+
+    let unknown = read_doc(json!({ "settings": { "privateSearchEngine": "altavista" } }));
+    assert!(
+        unknown.problems.iter().any(|p| p
+            .starts_with("config.json: privateSearchEngine must name an existing engine (google")),
+        "{:?}",
+        unknown.problems
+    );
+    assert!(unknown.values.is_empty());
+
+    let wrong_type = read_doc(json!({ "settings": { "privateSearchEngine": 123 } }));
+    assert_eq!(
+        wrong_type.problems,
+        vec!["config.json: privateSearchEngine must be a string or null".to_owned()]
+    );
+}

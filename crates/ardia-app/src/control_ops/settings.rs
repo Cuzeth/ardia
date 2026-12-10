@@ -257,49 +257,58 @@ fn rule(
             }
             one(json!(url))
         }),
-        "customSearchUrl" => {
-            shaped(settings, key, value, || {
-                let url = value.as_str().unwrap_or_default().trim().to_owned();
-                if url.is_empty() {
-                    if requested.get("searchEngine").and_then(Value::as_str) == Some("custom") {
-                        return Err("customSearchUrl: the Custom engine can't be the default without its URL".into());
-                    }
-                    let fall_back = settings.search_engine == "custom"
-                        && !requested.contains_key("searchEngine");
-                    let mut out = vec![("customSearchUrl".to_owned(), json!(""))];
-                    if fall_back {
-                        out.push((
-                            "searchEngine".into(),
-                            json!(Settings::default().search_engine),
-                        ));
-                    }
-                    return Ok(out);
-                }
-                if !web_prefix(&url) {
+        "customSearchUrl" => shaped(settings, key, value, || {
+            let url = value.as_str().unwrap_or_default().trim().to_owned();
+            if url.is_empty() {
+                if requested.get("searchEngine").and_then(Value::as_str) == Some("custom") {
                     return Err(
-                        "customSearchUrl: enter a URL that starts with http:// or https://".into(),
+                        "customSearchUrl: the Custom engine can't be the default without its URL"
+                            .into(),
                     );
                 }
-                if !url.contains("%s") {
-                    return Err(
-                        "customSearchUrl: the URL must contain %s where the search terms go".into(),
-                    );
+                if requested.get("privateSearchEngine").and_then(Value::as_str) == Some("custom") {
+                    return Err("customSearchUrl: the Custom engine can't be the private default without its URL".into());
                 }
-                let taken = ardia_state::omnibox::engines::all_engines(
-                    &settings.custom_search_engines,
-                    &settings.extension_search_engines,
-                    &settings.custom_search_url,
-                )
-                .iter()
-                .any(|e| e.id != "custom" && e.keyword.to_lowercase() == "custom");
-                if taken {
-                    return Err(
-                        "customSearchUrl: “custom” is already used by another search engine".into(),
-                    );
+                let fall_back =
+                    settings.search_engine == "custom" && !requested.contains_key("searchEngine");
+                let private_fall_back = settings.private_search_engine.as_deref() == Some("custom")
+                    && !requested.contains_key("privateSearchEngine");
+                let mut out = vec![("customSearchUrl".to_owned(), json!(""))];
+                if fall_back {
+                    out.push((
+                        "searchEngine".into(),
+                        json!(Settings::default().search_engine),
+                    ));
                 }
-                one(json!(url))
-            })
-        }
+                if private_fall_back {
+                    out.push(("privateSearchEngine".into(), Value::Null));
+                }
+                return Ok(out);
+            }
+            if !web_prefix(&url) {
+                return Err(
+                    "customSearchUrl: enter a URL that starts with http:// or https://".into(),
+                );
+            }
+            if !url.contains("%s") {
+                return Err(
+                    "customSearchUrl: the URL must contain %s where the search terms go".into(),
+                );
+            }
+            let taken = ardia_state::omnibox::engines::all_engines(
+                &settings.custom_search_engines,
+                &settings.extension_search_engines,
+                &settings.custom_search_url,
+            )
+            .iter()
+            .any(|e| e.id != "custom" && e.keyword.to_lowercase() == "custom");
+            if taken {
+                return Err(
+                    "customSearchUrl: “custom” is already used by another search engine".into(),
+                );
+            }
+            one(json!(url))
+        }),
         _ => Err(format!("{key} isn't a setting")),
     }
 }
