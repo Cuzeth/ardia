@@ -1141,12 +1141,9 @@ pub fn programs_text(entry: &PluginPrograms) -> String {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ManagerPlugin {
-    pub name: String,
-    pub title: String,
-    pub built_in: bool,
-}
+pub use ardia_state::password_manager::{
+    ManagerPlugin, choice_plugin, effective_choice, is_choice, sharing_data, stored_choice,
+};
 
 pub fn manager_plugins(view: &SettingsWindowView) -> Vec<ManagerPlugin> {
     view.host
@@ -1160,79 +1157,6 @@ pub fn manager_plugins(view: &SettingsWindowView) -> Vec<ManagerPlugin> {
             built_in: detail.official,
         })
         .collect()
-}
-
-pub fn choice_plugin(choice: &str) -> Option<&str> {
-    choice.strip_prefix("plugin:")
-}
-
-pub fn is_choice(value: &str) -> bool {
-    value == "ardia"
-        || value == "none"
-        || choice_plugin(value).is_some_and(|name| {
-            let mut chars = name.chars();
-            chars
-                .next()
-                .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-                && name.len() <= 40
-                && name
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-        })
-}
-
-pub fn sharing_data(state: &BrowserState, profile: &ProfileId) -> Vec<ProfileId> {
-    let own = if profile.is_incognito() {
-        profile.incognito_original()
-    } else {
-        profile.clone()
-    };
-    let Some(owner) = state.profiles.get(&own) else {
-        return Vec::new();
-    };
-    let data_of = |p: &ardia_state::profiles::Profile| {
-        p.data_id
-            .clone()
-            .unwrap_or_else(|| p.id.as_str().to_owned())
-    };
-    let data = data_of(owner);
-    let mut order: Vec<ProfileId> = vec![ProfileId::new(&data)];
-    let mut ids: Vec<&ProfileId> = state.profiles.keys().collect();
-    ids.sort_by(|a, b| a.as_str().cmp(b.as_str()));
-    for id in ids {
-        if !order.contains(id) {
-            order.push(id.clone());
-        }
-    }
-    order
-        .into_iter()
-        .filter(|id| state.profiles.get(id).is_some_and(|p| data_of(p) == data))
-        .collect()
-}
-
-pub fn stored_choice(state: &BrowserState, profile: &ProfileId) -> Option<String> {
-    sharing_data(state, profile)
-        .into_iter()
-        .filter_map(|id| {
-            state
-                .profiles
-                .get(&id)
-                .and_then(|p| p.password_manager.clone())
-        })
-        .find(|choice| is_choice(choice))
-}
-
-pub fn effective_choice(stored: Option<&str>, plugins: &[ManagerPlugin]) -> String {
-    match stored {
-        None => plugins
-            .iter()
-            .find(|p| p.built_in)
-            .map_or_else(|| "ardia".to_owned(), |p| format!("plugin:{}", p.name)),
-        Some(stored) => match choice_plugin(stored) {
-            Some(name) if !plugins.iter().any(|p| p.name == name) => "ardia".to_owned(),
-            _ => stored.to_owned(),
-        },
-    }
 }
 
 pub fn handed_over_note(effective: &str, plugins: &[ManagerPlugin]) -> Option<String> {

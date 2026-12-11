@@ -553,6 +553,8 @@ pub struct AppCoordinator {
     control_socket_start: Mutex<()>,
     pub(crate) file_arms: Arc<crate::file_arms::FileArms>,
     pub(crate) retiring_owner: u64,
+    #[cfg(test)]
+    test_password_manager_plugins: Mutex<Option<Vec<ardia_state::password_manager::ManagerPlugin>>>,
 }
 
 impl Drop for AppCoordinator {
@@ -683,6 +685,8 @@ impl AppCoordinator {
             #[cfg(any(unix, windows))]
             control_socket_start: Mutex::new(()),
             file_arms: Arc::default(),
+            #[cfg(test)]
+            test_password_manager_plugins: Mutex::new(None),
         });
         coordinator.bridge.lock().launch_cards = launch_cards(&coordinator.store.snapshot());
         coordinator.watch_control_writes();
@@ -4364,6 +4368,50 @@ impl AppCoordinator {
 }
 
 impl AppCoordinator {
+    pub(crate) fn password_manager_plugins(
+        &self,
+    ) -> Vec<ardia_state::password_manager::ManagerPlugin> {
+        #[cfg(test)]
+        if let Some(plugins) = self.test_password_manager_plugins.lock().clone() {
+            return plugins;
+        }
+        self.plugin_rows()
+            .into_iter()
+            .filter_map(|row| self.plugin_detail(&row.name))
+            .filter(|detail| detail.active && detail.password_manager)
+            .map(|detail| ardia_state::password_manager::ManagerPlugin {
+                name: detail.name,
+                title: detail.title,
+                built_in: detail.official,
+            })
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_password_manager_plugins_for_test(
+        &self,
+        plugins: Option<Vec<ardia_state::password_manager::ManagerPlugin>>,
+    ) {
+        *self.test_password_manager_plugins.lock() = plugins;
+    }
+
+    pub(crate) fn ardia_handles_passwords(
+        &self,
+        state: &ardia_state::BrowserState,
+        profile: &ProfileId,
+    ) -> bool {
+        let plugins = self.password_manager_plugins();
+        ardia_state::password_manager::uses_ardia(state, profile, &plugins)
+    }
+
+    pub(crate) fn ardia_handles_passwords_for_tab(&self, tab: &TabId) -> bool {
+        let state = self.store().snapshot();
+        let Some(listed) = state.tab(tab.as_str()) else {
+            return false;
+        };
+        self.ardia_handles_passwords(&state, &listed.profile_id)
+    }
+
     fn answer_password_prompt(
         &self,
         tab: TabId,

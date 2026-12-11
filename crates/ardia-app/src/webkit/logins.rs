@@ -165,6 +165,9 @@ impl AppCoordinator {
         if listed.is_incognito() {
             return false;
         }
+        if !self.ardia_handles_passwords(&state, &listed.profile_id) {
+            return false;
+        }
         self.engine_profile_flags(&listed.profile_id)
             .is_some_and(|flags| flags.passwords_offered)
     }
@@ -657,6 +660,15 @@ impl AppCoordinator {
     }
 
     fn webkit_raise_password_prompt(&self, tab: &TabId, pending: &Pending) {
+        let state = self.store().snapshot();
+        if let Some(listed) = state.tab(tab.as_str())
+            && !self.ardia_handles_passwords(&state, &listed.profile_id)
+        {
+            with_book(|book| {
+                book.pending.remove(tab);
+            });
+            return;
+        }
         let prompt = PasswordPrompt {
             state: if pending.update { "update" } else { "save" }.into(),
             origin: pending.origin.clone(),
@@ -897,5 +909,151 @@ mod tests {
             book.pending.remove(&tab);
             book.landings.remove(&tab);
         });
+    }
+
+    #[test]
+    fn webkit_passwords_offered_respects_effective_password_manager() {
+        use std::sync::Arc;
+
+        use ardia_engine::{BrowserEngine, MockBrowserEngine, ProfileCommand, ProfileFlag};
+        use ardia_state::actions::{Action, NewTab, ProfilePatch};
+        use ardia_state::ids::{DEFAULT_PROFILE_ID, IdGen};
+        use ardia_state::password_manager::ManagerPlugin;
+        use ardia_state::persistence::session::{LoadOptions, SessionData};
+        use ardia_state::profiles::Profile;
+        use ardia_state::{BrowserState, BrowserStore, ProfileId};
+        use ardia_theme::ProfileColor;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let mut state = BrowserState::from_session(
+            SessionData::fresh(LoadOptions::default()),
+            1_795_000_000_000,
+        );
+        let default_profile = ProfileId::new(DEFAULT_PROFILE_ID);
+        let shared_profile = ProfileId::new("work");
+        let mut shared = Profile::new(shared_profile.clone(), "Work", ProfileColor::Blue, 2);
+        shared.data_id = Some(DEFAULT_PROFILE_ID.to_owned());
+        Arc::make_mut(&mut state.profiles).insert(shared_profile.clone(), Arc::new(shared));
+        Arc::make_mut(&mut state.profile_order).push(shared_profile.clone());
+
+        let store = Arc::new(BrowserStore::in_memory(state, IdGen::with_launch("wk-pw")));
+        let mock = Arc::new(MockBrowserEngine::started());
+        let engine: Arc<dyn BrowserEngine> = mock.clone();
+        let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+        app.set_waker(|| {});
+        app.start();
+        for _ in 0..12 {
+            app.poll_parked();
+            if app.pump().rounds == 0 && app.poll_parked() == 0 {
+                break;
+            }
+        }
+
+        let window = app.store().snapshot().window_order[0].clone();
+        let tab = app
+            .dispatch_action(Action::NewTab {
+                window: window.clone(),
+                tab: NewTab {
+                    url: Some("https://login.example/signin".to_owned()),
+                    ..NewTab::default()
+                },
+            })
+            .expect("open tab")
+            .tab
+            .expect("tab id");
+        let shared_tab = app
+            .dispatch_action(Action::NewTab {
+                window,
+                tab: NewTab {
+                    url: Some("https://shared.example/signin".to_owned()),
+                    profile: Some(shared_profile),
+                    ..NewTab::default()
+                },
+            })
+            .expect("open shared tab")
+            .tab
+            .expect("shared tab id");
+        for _ in 0..12 {
+            app.poll_parked();
+            if app.pump().rounds == 0 && app.poll_parked() == 0 {
+                break;
+            }
+        }
+
+        let engine_profile = app
+            .bridge
+            .lock()
+            .profiles
+            .engine_of(&default_profile)
+            .expect("engine profile");
+        mock.profile_command(
+            engine_profile,
+            ProfileCommand::SetFlag {
+                flag: ProfileFlag::PasswordsOffered,
+                on: true,
+            },
+        )
+        .expect("enable passwords_offered");
+
+        let set_manager = |choice: Option<&str>| {
+            app.dispatch_action(Action::UpdateProfile {
+                profile: default_profile.clone(),
+                patch: ProfilePatch {
+                    password_manager: Some(choice.map(str::to_owned)),
+                    ..ProfilePatch::default()
+                },
+            })
+            .expect("update profile");
+        };
+        let vault = ManagerPlugin {
+            name: "vault".to_owned(),
+            title: "Vault".to_owned(),
+            built_in: false,
+        };
+
+        assert!(app.webkit_passwords_offered(&tab));
+        assert!(app.webkit_passwords_offered(&shared_tab));
+
+        set_manager(Some("ardia"));
+        assert!(app.webkit_passwords_offered(&tab));
+        assert!(app.webkit_passwords_offered(&shared_tab));
+
+        set_manager(Some("none"));
+        assert!(!app.webkit_passwords_offered(&tab));
+        assert!(!app.webkit_passwords_offered(&shared_tab));
+        assert!(
+            app.engine_profile_flags(&default_profile)
+                .is_some_and(|flags| flags.passwords_offered)
+        );
+
+        let pending = Pending {
+            url: "https://login.example/signin".into(),
+            origin: "https://login.example".into(),
+            username: "alice".into(),
+            password: Zeroizing::new("secret".into()),
+            usernames: vec!["alice".into()],
+            update: false,
+            field: json!({ "name": "password", "id": "", "autocomplete": "" }),
+        };
+        with_book(|book| {
+            book.pending.insert(tab.clone(), pending.clone());
+        });
+        app.webkit_raise_password_prompt(&tab, &pending);
+        assert!(app.bridge.lock().prompts.shown_password(&tab).is_none());
+        assert!(with_book(|book| !book.pending.contains_key(&tab)));
+
+        app.set_password_manager_plugins_for_test(Some(vec![vault.clone()]));
+        set_manager(Some("plugin:vault"));
+        assert!(!app.webkit_passwords_offered(&tab));
+        assert!(!app.webkit_passwords_offered(&shared_tab));
+
+        app.set_password_manager_plugins_for_test(Some(Vec::new()));
+        assert!(app.webkit_passwords_offered(&tab));
+        assert!(app.webkit_passwords_offered(&shared_tab));
+
+        app.set_password_manager_plugins_for_test(Some(vec![vault]));
+        set_manager(Some("plugin:uninstalled"));
+        assert!(app.webkit_passwords_offered(&tab));
+        assert!(app.webkit_passwords_offered(&shared_tab));
     }
 }

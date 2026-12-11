@@ -976,12 +976,15 @@ impl AppCoordinator {
                     self.touch(window);
                 }
             }
-            EngineEvent::PasswordPrompt { tab, prompt, .. } => {
-                if let Some(tab) = self.state_tab(tab) {
-                    let changed = self.bridge.lock().prompts.password(&tab, &prompt);
-                    if changed {
-                        self.publish_prompts(&tab);
-                    }
+            EngineEvent::PasswordPrompt {
+                tab: engine_tab,
+                prompt,
+                ..
+            } => {
+                if let Some(tab) = self.state_tab(engine_tab)
+                    && self.apply_password_prompt(&tab, engine_tab, &prompt)
+                {
+                    self.publish_prompts(&tab);
                 }
             }
             EngineEvent::AutofillPrompt { tab, prompt, .. } => {
@@ -1526,6 +1529,31 @@ impl AppCoordinator {
                 event => self.apply_event(event),
             });
         }
+    }
+
+    fn apply_password_prompt(
+        &self,
+        tab: &TabId,
+        engine_tab: EngineTabId,
+        prompt: &ardia_engine::PasswordPrompt,
+    ) -> bool {
+        if matches!(prompt.state.as_str(), "save" | "update")
+            && !self.ardia_handles_passwords_for_tab(tab)
+        {
+            if let Some(engine) = self.engine()
+                && let Err(problem) = engine.resolve_shown_password_prompt(
+                    engine_tab,
+                    prompt,
+                    ardia_engine::PasswordPromptAction::Dismiss,
+                    None,
+                    None,
+                )
+            {
+                log::debug!("could not dismiss suppressed password prompt for {tab}: {problem}");
+            }
+            return self.bridge.lock().prompts.clear_password(tab);
+        }
+        self.bridge.lock().prompts.password(tab, prompt)
     }
 
     pub(crate) fn publish_prompts(&self, tab: &TabId) {
@@ -3291,22 +3319,20 @@ impl AppCoordinator {
             }
             let password = engine.password_prompt(engine_tab);
             let autofill = engine.autofill_prompt(engine_tab);
-            let changed = {
-                let mut bridge = self.bridge.lock();
-                let prompts = &mut bridge.prompts;
-                let password = match password {
-                    Ok(Some(prompt)) => prompts.password(&tab, &prompt),
-                    Ok(None) => prompts.clear_password(&tab),
-                    Err(_) => false,
-                };
-                let autofill = match autofill {
-                    Ok(Some(prompt)) => prompts.autofill(&tab, &prompt),
-                    Ok(None) => prompts.clear_autofill(&tab, None),
-                    Err(_) => false,
-                };
-                password || autofill
+            let password_changed = match password {
+                Ok(Some(prompt)) => self.apply_password_prompt(&tab, engine_tab, &prompt),
+                Ok(None) => self.bridge.lock().prompts.clear_password(&tab),
+                Err(_) => false,
             };
-            if changed {
+            let autofill_changed = {
+                let mut bridge = self.bridge.lock();
+                match autofill {
+                    Ok(Some(prompt)) => bridge.prompts.autofill(&tab, &prompt),
+                    Ok(None) => bridge.prompts.clear_autofill(&tab, None),
+                    Err(_) => false,
+                }
+            };
+            if password_changed || autofill_changed {
                 self.publish_prompts(&tab);
             }
         }
@@ -3598,5 +3624,340 @@ mod feed_tests {
         assert_eq!(taken.last(), Some(&EngineEvent::WillShutDown));
         assert!(feed.is_idle());
         assert!(wakes.load(Ordering::SeqCst) >= 1);
+    }
+}
+
+#[cfg(test)]
+mod password_prompt_tests {
+    use std::sync::Arc;
+
+    use ardia_engine::mock::MockCall;
+    use ardia_engine::{
+        BrowserEngine, EngineTabId, MockBrowserEngine, PasswordPrompt, PasswordPromptAction,
+        ProfileCommand, ProfileFlag, TabCommand,
+    };
+    use ardia_state::actions::{Action, NewTab, ProfilePatch};
+    use ardia_state::ids::{DEFAULT_PROFILE_ID, IdGen};
+    use ardia_state::password_manager::ManagerPlugin;
+    use ardia_state::persistence::session::{LoadOptions, SessionData};
+    use ardia_state::profiles::Profile;
+    use ardia_state::tabs::SitePrompt;
+    use ardia_state::{BrowserState, BrowserStore, ProfileId, TabId, WindowId};
+    use ardia_theme::ProfileColor;
+
+    use crate::coordinator::{AppCoordinator, CoordinatorConfig};
+
+    fn started_app(
+        launch: &str,
+    ) -> (
+        Arc<AppCoordinator>,
+        Arc<MockBrowserEngine>,
+        WindowId,
+        TabId,
+        EngineTabId,
+    ) {
+        let mut state = BrowserState::from_session(
+            SessionData::fresh(LoadOptions::default()),
+            1_795_000_000_000,
+        );
+        let shared_id = ProfileId::new("work");
+        let mut shared = Profile::new(shared_id.clone(), "Work", ProfileColor::Blue, 2);
+        shared.data_id = Some(DEFAULT_PROFILE_ID.to_owned());
+        Arc::make_mut(&mut state.profiles).insert(shared_id.clone(), Arc::new(shared));
+        Arc::make_mut(&mut state.profile_order).push(shared_id);
+
+        let store = Arc::new(BrowserStore::in_memory(state, IdGen::with_launch(launch)));
+        let mock = Arc::new(MockBrowserEngine::started());
+        let engine: Arc<dyn BrowserEngine> = mock.clone();
+        let app = AppCoordinator::new(store, engine, CoordinatorConfig::default());
+        app.set_waker(|| {});
+        app.start();
+        pump(&app);
+
+        let window = app.store().snapshot().window_order[0].clone();
+        let outcome = app
+            .dispatch_action(Action::NewTab {
+                window: window.clone(),
+                tab: NewTab {
+                    url: Some("https://login.example/signin".to_owned()),
+                    ..NewTab::default()
+                },
+            })
+            .expect("open tab");
+        pump(&app);
+        let tab = outcome.tab.expect("tab id");
+        let engine_tab = app.engine_tab(&tab).expect("live engine tab");
+        let profile = ProfileId::new(DEFAULT_PROFILE_ID);
+        if let Some(engine_profile) = app.bridge.lock().profiles.engine_of(&profile) {
+            mock.profile_command(
+                engine_profile,
+                ProfileCommand::SetFlag {
+                    flag: ProfileFlag::PasswordsOffered,
+                    on: true,
+                },
+            )
+            .expect("enable passwords_offered");
+        }
+        (app, mock, window, tab, engine_tab)
+    }
+
+    fn pump(app: &AppCoordinator) {
+        for _ in 0..12 {
+            app.poll_parked();
+            if app.pump().rounds == 0 && app.poll_parked() == 0 {
+                break;
+            }
+        }
+    }
+
+    fn set_manager(app: &AppCoordinator, profile: &ProfileId, choice: Option<&str>) {
+        app.dispatch_action(Action::UpdateProfile {
+            profile: profile.clone(),
+            patch: ProfilePatch {
+                password_manager: Some(choice.map(str::to_owned)),
+                ..ProfilePatch::default()
+            },
+        })
+        .expect("update profile");
+        pump(app);
+    }
+
+    fn save_prompt(state: &str) -> PasswordPrompt {
+        PasswordPrompt {
+            state: state.to_owned(),
+            origin: "https://login.example".to_owned(),
+            username: "alice".to_owned(),
+            password_length: Some(12),
+            ..PasswordPrompt::default()
+        }
+    }
+
+    fn vault_plugin() -> ManagerPlugin {
+        ManagerPlugin {
+            name: "vault".to_owned(),
+            title: "Vault".to_owned(),
+            built_in: false,
+        }
+    }
+
+    fn resolved_actions(
+        mock: &MockBrowserEngine,
+        engine_tab: EngineTabId,
+    ) -> Vec<PasswordPromptAction> {
+        mock.take_calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                MockCall::Tab(tab, TabCommand::ResolvePasswordPrompt { action, .. })
+                    if tab == engine_tab =>
+                {
+                    Some(action)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn chromium_password_prompt_is_shown_only_when_effective_manager_is_ardia() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, mock, _window, tab, engine_tab) = started_app("pw-event");
+        let default_profile = ProfileId::new(DEFAULT_PROFILE_ID);
+
+        mock.take_calls();
+        mock.simulate_password_prompt(engine_tab, save_prompt("save"))
+            .unwrap();
+        pump(&app);
+        assert_eq!(
+            app.bridge
+                .lock()
+                .prompts
+                .shown_password(&tab)
+                .map(|p| p.state),
+            Some("save".to_owned())
+        );
+        assert_eq!(
+            app.store()
+                .snapshot()
+                .tab(tab.as_str())
+                .unwrap()
+                .live
+                .prompts,
+            vec![SitePrompt::SavePassword {
+                origin: "https://login.example".to_owned(),
+                username: "alice".to_owned(),
+            }]
+        );
+        assert!(resolved_actions(&mock, engine_tab).is_empty());
+
+        set_manager(&app, &default_profile, Some("ardia"));
+        mock.simulate_password_prompt(engine_tab, save_prompt("update"))
+            .unwrap();
+        pump(&app);
+        assert_eq!(
+            app.bridge
+                .lock()
+                .prompts
+                .shown_password(&tab)
+                .map(|p| p.state),
+            Some("update".to_owned())
+        );
+
+        set_manager(&app, &default_profile, Some("none"));
+        mock.take_calls();
+        mock.simulate_password_prompt(engine_tab, save_prompt("save"))
+            .unwrap();
+        pump(&app);
+        assert!(app.bridge.lock().prompts.shown_password(&tab).is_none());
+        assert!(
+            app.store()
+                .snapshot()
+                .tab(tab.as_str())
+                .unwrap()
+                .live
+                .prompts
+                .is_empty()
+        );
+        assert_eq!(
+            resolved_actions(&mock, engine_tab),
+            vec![PasswordPromptAction::Dismiss]
+        );
+        assert!(mock.password_prompt(engine_tab).unwrap().is_none());
+        app.resync();
+        assert!(app.bridge.lock().prompts.shown_password(&tab).is_none());
+        assert!(
+            app.engine_profile_flags(&default_profile)
+                .is_some_and(|flags| flags.passwords_offered)
+        );
+
+        app.set_password_manager_plugins_for_test(Some(vec![vault_plugin()]));
+        set_manager(&app, &default_profile, Some("plugin:vault"));
+        mock.take_calls();
+        mock.simulate_password_prompt(engine_tab, save_prompt("update"))
+            .unwrap();
+        pump(&app);
+        assert!(app.bridge.lock().prompts.shown_password(&tab).is_none());
+        assert_eq!(
+            resolved_actions(&mock, engine_tab),
+            vec![PasswordPromptAction::Dismiss]
+        );
+        assert!(mock.password_prompt(engine_tab).unwrap().is_none());
+        app.resync();
+        assert!(app.bridge.lock().prompts.shown_password(&tab).is_none());
+
+        app.set_password_manager_plugins_for_test(Some(Vec::new()));
+        mock.take_calls();
+        mock.simulate_password_prompt(engine_tab, save_prompt("save"))
+            .unwrap();
+        pump(&app);
+        assert_eq!(
+            app.bridge
+                .lock()
+                .prompts
+                .shown_password(&tab)
+                .map(|p| p.state),
+            Some("save".to_owned())
+        );
+        assert!(resolved_actions(&mock, engine_tab).is_empty());
+
+        app.set_password_manager_plugins_for_test(Some(vec![vault_plugin()]));
+        set_manager(&app, &default_profile, Some("plugin:uninstalled"));
+        mock.take_calls();
+        mock.simulate_password_prompt(engine_tab, save_prompt("save"))
+            .unwrap();
+        pump(&app);
+        assert_eq!(
+            app.bridge
+                .lock()
+                .prompts
+                .shown_password(&tab)
+                .map(|p| p.state),
+            Some("save".to_owned())
+        );
+        assert!(resolved_actions(&mock, engine_tab).is_empty());
+    }
+
+    #[test]
+    fn chromium_resync_poll_dismisses_suppressed_prompt_and_respects_shared_data() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, mock, window, tab, engine_tab) = started_app("pw-resync");
+        let default_profile = ProfileId::new(DEFAULT_PROFILE_ID);
+        let shared_profile = ProfileId::new("work");
+
+        set_manager(&app, &default_profile, Some("none"));
+        mock.simulate_password_prompt(engine_tab, save_prompt("save"))
+            .unwrap();
+        let _ = app.feed.take();
+        mock.take_calls();
+        app.resync();
+        assert!(app.bridge.lock().prompts.shown_password(&tab).is_none());
+        assert_eq!(
+            resolved_actions(&mock, engine_tab),
+            vec![PasswordPromptAction::Dismiss]
+        );
+        assert!(mock.password_prompt(engine_tab).unwrap().is_none());
+        app.resync();
+        assert!(app.bridge.lock().prompts.shown_password(&tab).is_none());
+        assert!(resolved_actions(&mock, engine_tab).is_empty());
+
+        app.set_password_manager_plugins_for_test(Some(vec![vault_plugin()]));
+        set_manager(&app, &default_profile, Some("plugin:vault"));
+        mock.simulate_password_prompt(engine_tab, save_prompt("save"))
+            .unwrap();
+        let _ = app.feed.take();
+        mock.take_calls();
+        app.resync();
+        assert!(app.bridge.lock().prompts.shown_password(&tab).is_none());
+        assert_eq!(
+            resolved_actions(&mock, engine_tab),
+            vec![PasswordPromptAction::Dismiss]
+        );
+        assert!(mock.password_prompt(engine_tab).unwrap().is_none());
+
+        app.set_password_manager_plugins_for_test(Some(Vec::new()));
+        mock.simulate_password_prompt(engine_tab, save_prompt("save"))
+            .unwrap();
+        let _ = app.feed.take();
+        mock.take_calls();
+        app.resync();
+        assert_eq!(
+            app.bridge
+                .lock()
+                .prompts
+                .shown_password(&tab)
+                .map(|p| p.state),
+            Some("save".to_owned())
+        );
+        assert!(resolved_actions(&mock, engine_tab).is_empty());
+
+        set_manager(&app, &default_profile, Some("none"));
+        let shared_tab = app
+            .dispatch_action(Action::NewTab {
+                window,
+                tab: NewTab {
+                    url: Some("https://shared.example/login".to_owned()),
+                    profile: Some(shared_profile),
+                    ..NewTab::default()
+                },
+            })
+            .expect("open shared profile tab")
+            .tab
+            .expect("shared tab id");
+        pump(&app);
+        let shared_engine_tab = app.engine_tab(&shared_tab).expect("shared engine tab");
+        mock.take_calls();
+        mock.simulate_password_prompt(shared_engine_tab, save_prompt("save"))
+            .unwrap();
+        pump(&app);
+        assert!(
+            app.bridge
+                .lock()
+                .prompts
+                .shown_password(&shared_tab)
+                .is_none()
+        );
+        assert_eq!(
+            resolved_actions(&mock, shared_engine_tab),
+            vec![PasswordPromptAction::Dismiss]
+        );
     }
 }
